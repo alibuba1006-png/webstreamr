@@ -119,9 +119,17 @@ describe('stripHlsSegmentDisguise', () => {
   });
 
   test('removes JPEG header and trailing partial packet', () => {
-    const jpegHeader = Buffer.from('FFD8FF');
+    const jpegHeader = Buffer.from('FFD8FF', 'hex');
     const ts = tsPackets(8);
     const disguised = Buffer.concat([jpegHeader, Buffer.alloc(64), ts, Buffer.from('FFD9', 'hex')]);
+
+    expect(stripHlsSegmentDisguise(disguised).equals(ts)).toBe(true);
+  });
+
+  test('removes JPEG header when TS sync is beyond 64KB', () => {
+    const jpegHeader = Buffer.from('FFD8FF', 'hex');
+    const ts = tsPackets(8);
+    const disguised = Buffer.concat([jpegHeader, Buffer.alloc(70000), ts]);
 
     expect(stripHlsSegmentDisguise(disguised).equals(ts)).toBe(true);
   });

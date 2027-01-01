@@ -145,7 +145,7 @@ export const stripHlsSegmentDisguise = (data: Buffer): Buffer => {
     return data;
   }
 
-  const searchLimit = Math.min(data.length, 65536);
+  const searchLimit = data.length;
   const signatureLength = pngDisguised ? PNG_SIGNATURE.length : JPEG_SIGNATURE.length;
   for (let offset = signatureLength; offset < searchLimit; offset++) {
     let synced = true;
