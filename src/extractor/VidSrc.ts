@@ -15,7 +15,7 @@ export class VidSrc extends Extractor {
   // Relay playback through the add-on instead of sending IP-bound upstream URLs to the player.
   public override readonly viaHlsProxy = true;
 
-  public override readonly cacheVersion = 2;
+  public override readonly cacheVersion = 3;
 
   private readonly domains: NonEmptyArray<string>;
 

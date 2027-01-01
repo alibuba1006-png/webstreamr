@@ -74,7 +74,20 @@ export const parseHlsProxyToken = (token: string, signature: string): HlsProxyTa
  */
 export const rewriteHlsPlaylist = (content: string, playlistUrl: URL, hostUrl: URL, headers: Record<string, string>): string => {
   const isMaster = content.includes('#EXT-X-STREAM-INF');
-  const proxy = (uri: string, kind: HlsProxyKind) => createHlsProxyUrl(hostUrl, kind, new URL(uri, playlistUrl), headers).href;
+  const proxy = (uri: string, kind: HlsProxyKind) => {
+    const targetUrl = new URL(uri, playlistUrl);
+
+    // Some hosters put a short-lived token on the master playlist URL and omit it
+    // from variant/rendition URIs. Carry authentication query parameters across
+    // that hop so the relayed media playlist does not return 401.
+    playlistUrl.searchParams.forEach((value, key) => {
+      if (/^(token|auth|sign|signature|expires|hash|key|t|cast_token)$/i.test(key) && !targetUrl.searchParams.has(key)) {
+        targetUrl.searchParams.set(key, value);
+      }
+    });
+
+    return createHlsProxyUrl(hostUrl, kind, targetUrl, headers).href;
+  };
 
   return content
     .split(/\r?\n/)

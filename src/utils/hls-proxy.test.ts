@@ -50,6 +50,19 @@ describe('createHlsProxyUrl / parseHlsProxyToken', () => {
 });
 
 describe('rewriteHlsPlaylist', () => {
+  test('inherits token parameters when rewriting master playlist variants', () => {
+    const master = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080',
+      '1080/index.m3u8',
+    ].join('\n');
+
+    const lines = rewriteHlsPlaylist(master, new URL('https://cdn.example/master.m3u8?token=abc123'), hostUrl, headers).split('\n');
+    const target = parseProxyUrl(lines[2] as string)?.target;
+
+    expect(target?.url.href).toBe('https://cdn.example/1080/index.m3u8?token=abc123');
+  });
+
   test('rewrites master playlist variants and renditions as playlists', () => {
     const master = [
       '#EXTM3U',
