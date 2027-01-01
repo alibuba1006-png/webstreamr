@@ -122,26 +122,32 @@ export const listHlsSegmentUrls = (content: string, playlistUrl: URL): URL[] => 
 };
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+const JPEG_SIGNATURE = Buffer.from([0xFF, 0xD8, 0xFF]);
 const TS_PACKET_SIZE = 188;
 const TS_SYNC_BYTE = 0x47;
 const TS_SYNC_CHECKS = 5;
 
-export const HLS_SEGMENT_SNIFF_LENGTH = PNG_SIGNATURE.length;
+export const HLS_SEGMENT_SNIFF_LENGTH = Math.max(PNG_SIGNATURE.length, JPEG_SIGNATURE.length);
 
 /** Whether a segment starting with these bytes is disguised and has to be unwrapped by stripHlsSegmentDisguise. */
-export const isHlsSegmentDisguised = (head: Buffer): boolean => head.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+export const isHlsSegmentDisguised = (head: Buffer): boolean =>
+  head.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  || head.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE);
 
 /**
  * Some hosters disguise MPEG-TS segments as images by prepending a PNG header. Desktop players resync and play them,
  * ExoPlayer (Android/TV) sniffs the container from the first bytes and fails. Returns the plain transport stream.
  */
 export const stripHlsSegmentDisguise = (data: Buffer): Buffer => {
-  if (data.length < PNG_SIGNATURE.length || !data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+  const pngDisguised = data.length >= PNG_SIGNATURE.length && data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+  const jpegDisguised = data.length >= JPEG_SIGNATURE.length && data.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE);
+  if (!pngDisguised && !jpegDisguised) {
     return data;
   }
 
   const searchLimit = Math.min(data.length, 65536);
-  for (let offset = PNG_SIGNATURE.length; offset < searchLimit; offset++) {
+  const signatureLength = pngDisguised ? PNG_SIGNATURE.length : JPEG_SIGNATURE.length;
+  for (let offset = signatureLength; offset < searchLimit; offset++) {
     let synced = true;
     for (let packet = 0; packet < TS_SYNC_CHECKS; packet++) {
       if (data[offset + packet * TS_PACKET_SIZE] !== TS_SYNC_BYTE) {

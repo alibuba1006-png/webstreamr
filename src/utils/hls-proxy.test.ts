@@ -118,6 +118,14 @@ describe('stripHlsSegmentDisguise', () => {
     expect(stripHlsSegmentDisguise(disguised).equals(ts)).toBe(true);
   });
 
+  test('removes JPEG header and trailing partial packet', () => {
+    const jpegHeader = Buffer.from('FFD8FF');
+    const ts = tsPackets(8);
+    const disguised = Buffer.concat([jpegHeader, Buffer.alloc(64), ts, Buffer.from('FFD9', 'hex')]);
+
+    expect(stripHlsSegmentDisguise(disguised).equals(ts)).toBe(true);
+  });
+
   test('keeps plain transport streams untouched', () => {
     const ts = tsPackets(6);
 
@@ -137,6 +145,10 @@ describe('isHlsSegmentDisguised', () => {
     expect(isHlsSegmentDisguised(Buffer.from('89504e470d0a1a0a0000', 'hex'))).toBe(true);
     expect(isHlsSegmentDisguised(Buffer.from([0x47, 0x40, 0x00]))).toBe(false);
     expect(isHlsSegmentDisguised(Buffer.from([0x89]))).toBe(false);
+  });
+
+  test('detects the JPEG signature', () => {
+    expect(isHlsSegmentDisguised(Buffer.from('FFD8FF', 'hex'))).toBe(true);
   });
 });
 
