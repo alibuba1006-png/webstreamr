@@ -14,7 +14,7 @@ export class HubCloud extends Extractor {
   // "10Gbps" links are not used: they resolve to Google download URLs which ignore Range requests and do not play in Stremio.
   public override readonly ttl: number = 3600000; // 1h
 
-  public override readonly cacheVersion = 8;
+  public override readonly cacheVersion = 9;
 
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/hubcloud/);
@@ -60,6 +60,10 @@ export class HubCloud extends Extractor {
         .toArray()
         .map(async (href): Promise<InternalUrlResult | undefined> => {
           const userUrl = new URL(href.replace('/api/file/', '/u/'));
+          if (/^pixeldrain\.dev$/.test(userUrl.hostname)) {
+            const pixelHosts = ['de01', 'de02', 'de03', 'ny01', 'ny02', 'pdx03', 'pdx04', 'sg01', 'sg02', 'sg03', 'sg04', 'sg05', 'sg06', 'sg07'];
+            userUrl.hostname = `${pixelHosts[Math.floor(Math.random() * pixelHosts.length)]}.pixeldrain.dev`;
+          }
           const url = new URL(userUrl.href.replace('/u/', '/api/file/'));
 
           // HubCloud keeps listing pixeldrain files after they were deleted, which then 404 on playback
