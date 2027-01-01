@@ -23,6 +23,8 @@ export abstract class Source {
 
   public readonly ttl: number = 43200000; // 12h
 
+  public readonly cacheVersion: number = 1;
+
   public readonly useOnlyWithMaxUrlsFound: number | undefined = undefined; // fallback sources are only considered if we don't have enough URLs from others already
 
   public abstract readonly contentTypes: ContentType[];
@@ -42,7 +44,7 @@ export abstract class Source {
   };
 
   public async handle(ctx: Context, type: ContentType, id: Id): Promise<(SourceResult[])> {
-    const cacheKey = `${this.id}_${id.toString()}`;
+    const cacheKey = `${this.id}_v${this.cacheVersion}_${id.toString()}`;
 
     let sourceResults = (await sourceResultCache.get<SourceResult[]>(cacheKey))
       ?.map(sourceResult => ({ ...sourceResult, url: new URL(sourceResult.url) }));

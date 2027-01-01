@@ -26,6 +26,8 @@ export class HDHub4u extends Source {
 
   public readonly baseUrl = 'https://new17.hdhub4u.cl';
 
+  public override readonly cacheVersion = 2;
+
   private readonly searchUrl = 'https://search.pingora.fyi';
 
   private readonly fetcher: Fetcher;
@@ -61,7 +63,7 @@ export class HDHub4u extends Source {
       return [
         ...this.extractHubDriveUrlResults(html, meta),
         ...(await Promise.all(
-          $('a[href*="gadgetsweb"]').map((_i, el) => this.handleHubLinks(ctx, new URL($(el).attr('href') as string), pageUrl, meta)),
+          $('a[href*="gadgetsweb"], a[href*="greenmotors"]').map((_i, el) => this.handleHubLinks(ctx, new URL($(el).attr('href') as string), pageUrl, meta)),
         )).flat(),
       ];
     }
@@ -95,7 +97,7 @@ export class HDHub4u extends Source {
   private readonly extractHubDriveUrlResults = (html: string, meta: Meta): SourceResult[] => {
     const $ = cheerio.load(html);
 
-    return $('a[href*="hubdrive"]:not(:contains("⚡"))')
+    return $('a[href*="hubdrive"]:not(:contains("⚡")), a[href*="hubcloud"]:not(:contains("⚡")), a[href*="greenmotors"]:not(:contains("⚡"))')
       .map((_i, el) => ({ url: new URL($(el).attr('href') as string), meta }))
       .toArray();
   };
