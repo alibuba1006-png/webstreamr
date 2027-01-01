@@ -30,6 +30,7 @@ const PREFETCH_COUNT = 2;
 const PREFETCH_TTL = 120000;
 const MAX_PREFETCHED_SEGMENTS = 12;
 const MAX_KNOWN_SEGMENTS = 50000;
+const REFRESH_TOKEN_HEADER = 'X-WebStreamr-Refresh-Token';
 
 interface Segment {
   data: Buffer;
@@ -296,7 +297,12 @@ export class HlsProxyController {
   private async fetchWithRetry(ctx: Context, url: URL, headers: Record<string, string>, responseType: 'text' | 'arraybuffer' | 'stream', signal: AbortSignal): Promise<AxiosResponse | undefined> {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
-        const response = await this.axios.get(url.href, { headers, responseType, signal });
+        const refreshToken = headers[REFRESH_TOKEN_HEADER];
+        const upstreamHeaders = Object.fromEntries(
+          Object.entries(headers).filter(([key]) => key.toLowerCase() !== REFRESH_TOKEN_HEADER.toLowerCase()),
+        );
+
+        const response = await this.axios.get(url.href, { headers: upstreamHeaders, responseType, signal });
         if (response.status >= 200 && response.status < 300) {
           return response;
         }
@@ -306,6 +312,37 @@ export class HlsProxyController {
         }
 
         this.logger.info(`HLS relay got ${response.status} for ${url} (attempt ${attempt})`, ctx);
+
+        if (refreshToken && [401, 403].includes(response.status)) {
+          const generateUrl = new URL('/generate.php', url.origin);
+          generateUrl.searchParams.set('api_token', refreshToken);
+
+          try {
+            const refreshResponse = await this.axios.get(generateUrl.href, {
+              headers: upstreamHeaders,
+              responseType: 'text',
+              signal,
+            });
+            if (refreshResponse.status >= 200 && refreshResponse.status < 300) {
+              const raw = String(refreshResponse.data).trim();
+              let token = raw;
+              try {
+                const parsed = JSON.parse(raw) as { token?: string; gen_token?: string };
+                token = parsed.token ?? parsed.gen_token ?? raw;
+              } catch {
+                // Plain-text token responses are supported.
+              }
+
+              if (token) {
+                url.searchParams.set('token', token);
+                await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+                continue;
+              }
+            }
+          } catch (error) {
+            this.logger.info(`HLS relay token refresh error ${error} for ${url}`, ctx);
+          }
+        }
 
         // 4xx other than refusals will not change on retry
         if (response.status >= 400 && response.status < 500 && ![403, 408, 429].includes(response.status)) {

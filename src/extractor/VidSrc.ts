@@ -15,7 +15,7 @@ export class VidSrc extends Extractor {
   // Relay playback through the add-on instead of sending IP-bound upstream URLs to the player.
   public override readonly viaHlsProxy = true;
 
-  public override readonly cacheVersion = 3;
+  public override readonly cacheVersion = 4;
 
   private readonly domains: NonEmptyArray<string>;
 
@@ -190,10 +190,15 @@ export class VidSrc extends Extractor {
       streamUrls
         .filter(Boolean)
         .map(async (streamUrl) => {
-          const resolvedUrl = await this.stampHostToken(ctx, new URL(streamUrl), streamResponse.gen_token, playerUrl);
+          const resolved = await this.stampHostToken(ctx, new URL(streamUrl), streamResponse.gen_token, playerUrl);
+          const resolvedUrl = resolved.url;
+          const relayHeaders: Record<string, string> = {
+            Referer: playerUrl.href,
+            ...(resolved.refreshToken && { 'X-WebStreamr-Refresh-Token': resolved.refreshToken }),
+          };
 
           return {
-            url: createHlsProxyUrl(ctx.hostUrl, 'playlist', resolvedUrl, { Referer: playerUrl.href }),
+            url: createHlsProxyUrl(ctx.hostUrl, 'playlist', resolvedUrl, relayHeaders),
             format: Format.hls,
             label: 'VidSrc',
             meta: {
@@ -206,9 +211,9 @@ export class VidSrc extends Extractor {
     );
   }
 
-  private async stampHostToken(ctx: Context, streamUrl: URL, genToken: string | undefined, refererUrl: URL): Promise<URL> {
+  private async stampHostToken(ctx: Context, streamUrl: URL, genToken: string | undefined, refererUrl: URL): Promise<{ url: URL; refreshToken?: string }> {
     if (!genToken) {
-      return streamUrl;
+      return { url: streamUrl };
     }
 
     const generateUrl = new URL('/generate.php', streamUrl.origin);
@@ -235,7 +240,7 @@ export class VidSrc extends Extractor {
       // Keep the raw URL so the existing extractor error handling remains consistent.
     }
 
-    return streamUrl;
+    return { url: streamUrl, refreshToken: genToken };
   }
 
   private async decryptStreamUrls(ctx: Context, encryptedBase64: string, wasmUrlString: string): Promise<string[]> {
