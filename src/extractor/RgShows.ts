@@ -16,6 +16,8 @@ export class RgShows extends Extractor {
 
   public override readonly ttl: number = 10800000; // 3h
 
+  public override readonly cacheVersion = 2;
+
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/rgshows/);
   }

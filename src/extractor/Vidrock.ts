@@ -13,7 +13,7 @@ type VidrockApiData = Record<string, VidrockServer>;
 
 const LIVENESS_CHECK_ATTEMPTS = 3;
 
-const KEY = Buffer.from('7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f', 'hex');
+const KEY = Buffer.from('7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f', 'hex').subarray(0, 32);
 
 export class Vidrock extends Extractor {
   public readonly id = 'vidrock';
@@ -26,7 +26,7 @@ export class Vidrock extends Extractor {
   // which players on Android/TV cannot cope with. Streams are therefore relayed through the add-on.
   public override readonly viaHlsProxy = true;
 
-  public override readonly cacheVersion = 2;
+  public override readonly cacheVersion = 3;
 
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/vidrock/);

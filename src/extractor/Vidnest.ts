@@ -40,6 +40,8 @@ export class Vidnest extends Extractor {
   // HLS servers disguise segments as images, which players on Android/TV cannot cope with, so they're relayed
   public override readonly viaHlsProxy = true;
 
+  public override readonly cacheVersion = 2;
+
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/vidnest/);
   }

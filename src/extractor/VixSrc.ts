@@ -10,7 +10,7 @@ export class VixSrc extends Extractor {
 
   public override readonly ttl: number = 21600000; // 6h
 
-  public override readonly cacheVersion = 2;
+  public override readonly cacheVersion = 3;
 
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/vixsrc/);

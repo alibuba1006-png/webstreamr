@@ -37,6 +37,8 @@ export class Vidlink extends Extractor {
 
   public override readonly viaHlsProxy = true;
 
+  public override readonly cacheVersion = 2;
+
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/vidlink/);
   }
