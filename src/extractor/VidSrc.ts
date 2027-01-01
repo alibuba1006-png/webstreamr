@@ -24,11 +24,7 @@ export class VidSrc extends Extractor {
   }
 
   protected async extractInternal(ctx: Context, url: URL, meta: Meta): Promise<InternalUrlResult[]> {
-    // While this is a crappy thing to do, they seem to be blocking overly strict IMO
-    const randomIp = `${Math.floor(Math.random() * 223) + 1}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`;
-    const newCtx = { ...ctx, ip: randomIp };
-
-    return this.extractUsingRandomDomain(newCtx, url, meta, [...this.domains]);
+    return this.extractUsingRandomDomain(ctx, url, meta, [...this.domains]);
   };
 
   private async extractUsingRandomDomain(ctx: Context, url: URL, meta: Meta, domains: string[]): Promise<InternalUrlResult[]> {
@@ -49,6 +45,21 @@ export class VidSrc extends Extractor {
 
       /* istanbul ignore next */
       throw error;
+    }
+
+    const apiMatch = html.match(/<iframe[^>]+id=["']player_iframe["'][^>]+data-api=["']([^"']+)["']/i);
+    if (apiMatch) {
+      try {
+        return await this.extractUsingSourceApi(ctx, newUrl, apiMatch[1]?.replace(/&amp;/g, '&') as string, meta);
+      } catch (error) {
+        /* istanbul ignore next */
+        if (domains.length) {
+          return this.extractUsingRandomDomain(ctx, url, meta, domains);
+        }
+
+        /* istanbul ignore next */
+        throw error;
+      }
     }
 
     const $ = cheerio.load(html.replace(/<!--/g, '').replace(/-->/g, '')); // server HTML is commented-out
@@ -98,5 +109,160 @@ export class VidSrc extends Extractor {
           };
         }),
     );
+  }
+
+  private async extractUsingSourceApi(ctx: Context, embedUrl: URL, apiPath: string, meta: Meta): Promise<InternalUrlResult[]> {
+    const sourceApiUrl = new URL(apiPath, embedUrl.origin);
+    const sourceApi = await this.fetcher.json(ctx, sourceApiUrl, {
+      headers: { Referer: embedUrl.href },
+      queueLimit: 1,
+    }) as { src?: string; error?: string };
+
+    if (!sourceApi.src) {
+      throw new NotFoundError();
+    }
+
+    const landingUrl = new URL(sourceApi.src);
+    const landingHtml = await this.fetcher.text(ctx, landingUrl, {
+      headers: { Referer: embedUrl.href },
+      queueLimit: 1,
+    });
+
+    const playerUrlMatch = landingHtml.match(/"playerUrl":"([^"]+)"/);
+    if (!playerUrlMatch?.[1]) {
+      throw new NotFoundError();
+    }
+
+    const playerUrl = new URL(playerUrlMatch[1].replace(/\\u0026/g, '&'), landingUrl.origin);
+    const playerHtml = await this.fetcher.text(ctx, playerUrl, {
+      headers: { Referer: landingUrl.href },
+      queueLimit: 1,
+    });
+
+    const configMatch = playerHtml.match(/window\.CONFIG\s*=\s*(\{.*?\});<\/script>/s);
+    if (!configMatch?.[1]) {
+      throw new NotFoundError();
+    }
+
+    const config = JSON.parse(configMatch[1].replace(/\u00a0/g, ' ')) as {
+      api?: string;
+      apiToken?: string;
+    };
+    if (!config.api || !config.apiToken) {
+      throw new NotFoundError();
+    }
+
+    const streamApiUrl = new URL(config.api.replace(/\\u0026/g, '&'), landingUrl.origin);
+    streamApiUrl.searchParams.set('api_token', config.apiToken);
+
+    const streamResponse = await this.fetcher.json(ctx, streamApiUrl, {
+      headers: { Referer: playerUrl.href },
+      queueLimit: 1,
+    }) as {
+      gen_token?: string;
+      data?: {
+        stream_urls?: string | string[];
+      };
+      vs?: {
+        w?: number;
+        wasm_url?: string;
+      };
+    };
+
+    let streamUrls: string[];
+    if (Array.isArray(streamResponse.data?.stream_urls)) {
+      streamUrls = streamResponse.data.stream_urls;
+    } else if (typeof streamResponse.data?.stream_urls === 'string' && streamResponse.vs?.wasm_url) {
+      streamUrls = await this.decryptStreamUrls(ctx, streamResponse.data.stream_urls, streamResponse.vs.wasm_url);
+    } else {
+      throw new NotFoundError();
+    }
+
+    const titleMatch = playerHtml.match(/<title>([^<]+)<\/title>/i);
+
+    return await Promise.all(
+      streamUrls
+        .filter(Boolean)
+        .map(async (streamUrl) => {
+          const resolvedUrl = await this.stampHostToken(ctx, new URL(streamUrl), streamResponse.gen_token, playerUrl);
+
+          return {
+            url: resolvedUrl,
+            format: Format.hls,
+            label: 'VidSrc',
+            meta: {
+              ...meta,
+              ...(titleMatch?.[1] && { title: titleMatch[1].trim() }),
+              height: await guessHeightFromPlaylist(ctx, this.fetcher, resolvedUrl, { headers: { Referer: playerUrl.href } }),
+            },
+          };
+        }),
+    );
+  }
+
+  private async stampHostToken(ctx: Context, streamUrl: URL, genToken: string | undefined, refererUrl: URL): Promise<URL> {
+    if (!genToken) {
+      return streamUrl;
+    }
+
+    const generateUrl = new URL('/generate.php', streamUrl.origin);
+    generateUrl.searchParams.set('api_token', genToken);
+
+    try {
+      const response = await this.fetcher.text(ctx, generateUrl, {
+        headers: { Referer: refererUrl.href },
+        queueLimit: 1,
+      });
+
+      let token = response.trim();
+      try {
+        const parsed = JSON.parse(response) as { token?: string; gen_token?: string };
+        token = parsed.token ?? parsed.gen_token ?? token;
+      } catch {
+        // Plain-text token responses are supported by the VidSrc API.
+      }
+
+      if (token) {
+        streamUrl.searchParams.set('token', token);
+      }
+    } catch {
+      // Keep the raw URL so the existing extractor error handling remains consistent.
+    }
+
+    return streamUrl;
+  }
+
+  private async decryptStreamUrls(ctx: Context, encryptedBase64: string, wasmUrlString: string): Promise<string[]> {
+    const wasmUrl = new URL(wasmUrlString);
+    const response = await this.fetcher.fetch(ctx, wasmUrl, {
+      responseType: 'arraybuffer',
+      queueLimit: 1,
+      headers: { Accept: 'application/wasm,*/*' },
+    });
+
+    const wasmBytes = response.data instanceof ArrayBuffer
+      ? response.data
+      : Uint8Array.from(Buffer.from(response.data)).buffer;
+    const wasm = (globalThis as unknown as {
+      WebAssembly: {
+        instantiate: (bytes: ArrayBuffer, imports: Record<string, unknown>) => Promise<{ instance: unknown }>;
+      };
+    }).WebAssembly;
+    const { instance } = await wasm.instantiate(wasmBytes, {});
+    const exports = (instance as { exports: {
+      alloc: (size: number) => number;
+      decrypt: (ptr: number, size: number) => number;
+      memory: { buffer: ArrayBuffer };
+    }; }).exports;
+
+    const encrypted = Buffer.from(encryptedBase64, 'base64');
+    const ptr = exports.alloc(encrypted.length);
+    new Uint8Array(exports.memory.buffer, ptr, encrypted.length).set(encrypted);
+    const outputLength = exports.decrypt(ptr, encrypted.length);
+
+    return new TextDecoder()
+      .decode(new Uint8Array(exports.memory.buffer, ptr + 12, outputLength))
+      .split('\n')
+      .filter(Boolean);
   }
 }
