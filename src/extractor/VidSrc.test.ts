@@ -33,6 +33,46 @@ describe('VidSrc', () => {
     expect(await registry.handle(createTestContext(), new URL('https://vidsrc-embed.ru/embed/movie/tt0093058'))).toStrictEqual([]);
   });
 
+  test('supports TV streamBase configuration', async () => {
+    const fetcher = {
+      text: async (_ctx: unknown, url: URL) => {
+        if (url.pathname === '/embed/tv/tt0944947/1-1') {
+          return '<iframe id="player_iframe" data-api="/vs_src.php?type=tv&amp;id=tt0944947&amp;season=1&amp;episode=1"></iframe>';
+        }
+        if (url.hostname === 'tv.example' && url.pathname === '/landing') {
+          return '"playerUrl":"/player"';
+        }
+        if (url.hostname === 'tv.example' && url.pathname === '/player') {
+          return '<script>window.CONFIG = {"streamBase":"https://data.vidsrc.sh/api.php?type=tv\\u0026imdb=tt0944947","apiToken":"tv-token","season":1,"episode":1};</script>';
+        }
+        if (url.hostname === 'cdn.example') {
+          return '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nsegment.m3u8';
+        }
+        return '';
+      },
+      json: async (_ctx: unknown, url: URL) => {
+        if (url.pathname === '/vs_src.php') {
+          return { src: 'https://tv.example/landing' };
+        }
+        if (url.hostname === 'data.vidsrc.sh') {
+          expect(url.searchParams.get('season')).toBe('1');
+          expect(url.searchParams.get('episode')).toBe('1');
+          expect(url.searchParams.get('api_token')).toBe('tv-token');
+          return { data: { stream_urls: ['https://cdn.example/video.m3u8'] } };
+        }
+        return {};
+      },
+    } as unknown as Fetcher;
+
+    const results = await new VidSrc(fetcher, ['vidsrc-embed.ru']).extract(
+      createTestContext(),
+      new URL('https://vidsrc-embed.ru/embed/tv/tt0944947/1-1'),
+      {},
+    );
+
+    expect(results).toHaveLength(1);
+  });
+
   test.each([
     ['rcp page without player source', ''],
     ['player page without file', 'src: \'/prorcp/abc\''],

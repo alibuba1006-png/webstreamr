@@ -15,7 +15,7 @@ export class VidSrc extends Extractor {
   // Relay playback through the add-on instead of sending IP-bound upstream URLs to the player.
   public override readonly viaHlsProxy = true;
 
-  public override readonly cacheVersion = 4;
+  public override readonly cacheVersion = 5;
 
   private readonly domains: NonEmptyArray<string>;
 
@@ -153,12 +153,23 @@ export class VidSrc extends Extractor {
     const config = JSON.parse(configMatch[1].replace(/\u00a0/g, ' ')) as {
       api?: string;
       apiToken?: string;
+      streamBase?: string;
+      season?: number;
+      episode?: number;
     };
-    if (!config.api || !config.apiToken) {
+    if (!config.apiToken) {
       throw new NotFoundError();
     }
 
-    const streamApiUrl = new URL(config.api.replace(/\\u0026/g, '&'), landingUrl.origin);
+    let streamApiUrl: URL;
+    if (config.api) {
+      streamApiUrl = new URL(config.api.replace(/\\u0026/g, '&'), landingUrl.origin);
+    } else if (config.streamBase && config.season !== undefined && config.episode !== undefined) {
+      const tvApi = `${config.streamBase.replace(/\\u0026/g, '&')}&season=${encodeURIComponent(config.season)}&episode=${encodeURIComponent(config.episode)}&stream_urls`;
+      streamApiUrl = new URL(tvApi, landingUrl.origin);
+    } else {
+      throw new NotFoundError();
+    }
     streamApiUrl.searchParams.set('api_token', config.apiToken);
 
     const streamResponse = await this.fetcher.json(ctx, streamApiUrl, {
