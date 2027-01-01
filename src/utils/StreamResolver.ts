@@ -96,7 +96,7 @@ export class StreamResolver {
     // responses contain URLs pointing to the add-on itself (lazy extraction, HLS relay), so they depend on the host it was reached by
     // Version the cache whenever stream result shapes change so deployments never reuse
     // stale empty responses or obsolete hoster URLs.
-    return `v3_${type}_${id.toString()}_${configHash}_${ctx.hostUrl.host}`;
+    return `v4_${type}_${id.toString()}_${configHash}_${ctx.hostUrl.host}`;
   }
 
   private async resolveUncached(ctx: Context, sources: Source[], type: ContentType, id: Id): Promise<ResolveResponse> {

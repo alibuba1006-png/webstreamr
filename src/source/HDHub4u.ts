@@ -26,7 +26,7 @@ export class HDHub4u extends Source {
 
   public readonly baseUrl = 'https://new17.hdhub4u.cl';
 
-  public override readonly cacheVersion = 3;
+  public override readonly cacheVersion = 4;
 
   private readonly searchUrl = 'https://search.pingora.fyi';
 
