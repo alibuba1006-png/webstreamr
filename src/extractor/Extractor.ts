@@ -1,4 +1,4 @@
-import { NotFoundError } from '../error';
+import { HttpError, NotFoundError } from '../error';
 import { Context, Format, InternalUrlResult, Meta, UrlResult } from '../types';
 import { Fetcher } from '../utils';
 
@@ -40,6 +40,10 @@ export abstract class Extractor {
         }),
       );
     } catch (error) {
+      if (error instanceof HttpError && [401, 403, 404, 410].includes(error.status)) {
+        return [];
+      }
+
       if (error instanceof NotFoundError) {
         return [];
       }

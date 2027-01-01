@@ -10,12 +10,28 @@ export class VixSrc extends Extractor {
 
   public override readonly ttl: number = 21600000; // 6h
 
+  public override readonly cacheVersion = 2;
+
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/vixsrc/);
   }
 
   protected async extractInternal(ctx: Context, url: URL, meta: Meta): Promise<InternalUrlResult[]> {
     const headers = { Referer: url.href };
+
+    // VixSrc now resolves /movie/<tmdb> and /tv/<tmdb>/<season>/<episode>
+    // through /api first, then sends the browser to an embed URL.
+    const apiUrl = new URL(`/api${url.pathname}`, url.origin);
+    const apiResponse = await this.fetcher.json(ctx, apiUrl, { headers }) as { src?: string } | null;
+    if (apiResponse?.src) {
+      const embedUrl = new URL(apiResponse.src.replace(/&amp;/g, '&'), url.origin);
+      const embedHtml = await this.fetcher.text(ctx, embedUrl, { headers: { Referer: url.href } });
+      const parsedEmbed = this.parseEmbedHtml(embedHtml);
+      if (parsedEmbed) {
+        url = embedUrl;
+        return await this.resolvePlaylist(ctx, parsedEmbed, url, meta);
+      }
+    }
 
     const html = await this.fetcher.text(ctx, url);
 
@@ -26,10 +42,35 @@ export class VixSrc extends Extractor {
       throw new NotFoundError();
     }
 
-    const baseUrl = new URL(`${urlMatch[1]}`);
+    return await this.resolvePlaylist(ctx, {
+      token: tokenMatch[1] as string,
+      expires: expiresMatch[1] as string,
+      baseUrl: urlMatch[1] as string,
+    }, url, meta);
+  };
+
+  private parseEmbedHtml(html: string): { token: string; expires: string; baseUrl: string } | undefined {
+    const tokenMatch = html.match(/['"]token['"]: ?['"](.*?)['"]/);
+    const expiresMatch = html.match(/['"]expires['"]: ?['"](.*?)['"]/);
+    const urlMatch = html.match(/url: ?['"](.*?)['"]/);
+
+    if (!tokenMatch || !expiresMatch || !urlMatch) {
+      return undefined;
+    }
+
+    return {
+      token: tokenMatch[1] as string,
+      expires: expiresMatch[1] as string,
+      baseUrl: urlMatch[1] as string,
+    };
+  }
+
+  private async resolvePlaylist(ctx: Context, parsed: { token: string; expires: string; baseUrl: string }, url: URL, meta: Meta): Promise<InternalUrlResult[]> {
+    const headers = { Referer: url.href };
+    const baseUrl = new URL(parsed.baseUrl);
     const playlistUrl = new URL(`${baseUrl.origin}${baseUrl.pathname}.m3u8?${baseUrl.searchParams}`);
-    playlistUrl.searchParams.append('token', tokenMatch[1] as string);
-    playlistUrl.searchParams.append('expires', expiresMatch[1] as string);
+    playlistUrl.searchParams.append('token', parsed.token);
+    playlistUrl.searchParams.append('expires', parsed.expires);
     playlistUrl.searchParams.append('h', '1');
 
     const countryCodes = meta.countryCodes ?? [CountryCode.multi, ...(await this.determineCountryCodesFromPlaylist(ctx, playlistUrl, { headers }))];

@@ -29,7 +29,10 @@ describe('VixSrc', () => {
   });
 
   test('page without token', async () => {
-    const fetcher = { text: async () => '<html></html>' } as unknown as Fetcher;
+    const fetcher = {
+      json: async () => null,
+      text: async () => '<html></html>',
+    } as unknown as Fetcher;
 
     expect(await new VixSrc(fetcher).extract(ctx, new URL('https://vixsrc.to/movie/1'), {})).toStrictEqual([]);
   });
