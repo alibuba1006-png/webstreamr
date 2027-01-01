@@ -14,7 +14,7 @@ export class HubCloud extends Extractor {
   // "10Gbps" links are not used: they resolve to Google download URLs which ignore Range requests and do not play in Stremio.
   public override readonly ttl: number = 3600000; // 1h
 
-  public override readonly cacheVersion = 7;
+  public override readonly cacheVersion = 8;
 
   public supports(_ctx: Context, url: URL): boolean {
     return null !== url.host.match(/hubcloud/);
@@ -24,10 +24,29 @@ export class HubCloud extends Extractor {
     const headers = { Referer: meta.referer ?? url.href };
 
     const redirectHtml = await this.fetcher.text(ctx, url, { headers });
-    // "/drive/" pages redirect via script, "/video/" pages link the same links page directly
-    const redirectUrlMatch = (redirectHtml.match(/var url ?= ?'(.*?)'/) ?? redirectHtml.match(/href="(https?:\/\/[^"]+\/hubcloud\.php\?[^"]+)"/)) as string[];
+    let linksUrl: URL | undefined;
 
-    const linksHtml = await this.fetcher.text(ctx, new URL(redirectUrlMatch[1] as string), { headers: { Referer: url.href } });
+    // Older HubCloud pages redirect through an inline script or hubcloud.php link.
+    const redirectUrlMatch = redirectHtml.match(/var url ?= ?'(.*?)'/)
+      ?? redirectHtml.match(/href="(https?:\/\/[^"]+\/hubcloud\.php\?[^"]+)"/);
+    if (redirectUrlMatch?.[1]) {
+      linksUrl = new URL(redirectUrlMatch[1], url.origin);
+    }
+
+    // New HubCloud pages require opening /box/<id>?t=<token> to generate the download page.
+    if (!linksUrl) {
+      const boxMatch = redirectHtml.match(/href="([^"]*\/box\/[^"?]+\?t=[^"]+)"/);
+      if (boxMatch?.[1]) {
+        linksUrl = new URL(boxMatch[1].replace(/&amp;/g, '&'), url.origin);
+        linksUrl.searchParams.set('go', `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+      }
+    }
+
+    if (!linksUrl) {
+      throw new NotFoundError();
+    }
+
+    const linksHtml = await this.fetcher.text(ctx, linksUrl, { headers: { Referer: url.href } });
     const $ = cheerio.load(linksHtml);
 
     const title = $('title').text().trim();
@@ -44,8 +63,9 @@ export class HubCloud extends Extractor {
           const url = new URL(userUrl.href.replace('/u/', '/api/file/'));
 
           // HubCloud keeps listing pixeldrain files after they were deleted, which then 404 on playback
+          let info: { size: number; name?: string } | undefined;
           try {
-            await this.fetcher.json(ctx, new URL(`${url.origin}${url.pathname}/info`), { headers: { Referer: userUrl.href } });
+            info = await this.fetcher.json(ctx, new URL(`${url.origin}${url.pathname}/info`), { headers: { Referer: userUrl.href } }) as { size: number; name?: string };
           } catch (error) {
             if (error instanceof NotFoundError) {
               return undefined;
@@ -62,7 +82,7 @@ export class HubCloud extends Extractor {
             label: `${this.label} (PixelServer)`,
             meta: {
               ...meta,
-              bytes: bytes.parse($('#size').text()) as number,
+              bytes: info?.size,
               extractorId: `${this.id}_pixelserver`,
               extractorPriority: 0,
               countryCodes,
@@ -78,7 +98,17 @@ export class HubCloud extends Extractor {
     // HubCloud keeps listing them after the Drive file was deleted, they then fail on playback.
     const downloadUrlResults = await Promise.all(
       $('a')
-        .filter((_i, el) => $(el).text().includes('Download File') && !/hubcloud/.test(new URL($(el).attr('href') as string, url).host))
+        .filter((_i, el) => {
+          const text = $(el).text();
+          const href = $(el).attr('href');
+
+          if (!href || !text.includes('Download')) {
+            return false;
+          }
+
+          const host = new URL(href, url).host;
+          return !/hubcloud|telegram/.test(host);
+        })
         .map((_i, el) => new URL($(el).attr('href') as string, url))
         .toArray()
         .map(async (downloadUrl): Promise<InternalUrlResult | undefined> => {

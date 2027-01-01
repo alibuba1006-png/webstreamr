@@ -1,6 +1,6 @@
 import winston from 'winston';
 import { createTestContext } from '../test';
-import { FetcherMock } from '../utils';
+import { Fetcher, FetcherMock } from '../utils';
 import { ExtractorRegistry } from './ExtractorRegistry';
 import { HubCloud } from './HubCloud';
 
@@ -47,6 +47,28 @@ describe('HubCloud', () => {
     const urlResults = await extractorRegistry.handle(ctx, new URL('https://hubcloud.one/drive/pixelalive0001'));
 
     expect(urlResults.map(urlResult => urlResult.url.href)).toContain('https://pixeldrain.dev/api/file/PdAlive1?download=');
+  });
+
+  test('handles generated /box download pages', async () => {
+    const fetcher = {
+      text: async (_ctx: unknown, url: URL) => {
+        if (url.pathname.startsWith('/drive/')) {
+          return '<a href="https://hubcloud.mov/box/odyssey?t=abc123">Generate Direct Download Link</a>';
+        }
+        if (url.pathname.startsWith('/box/')) {
+          return '<title>The Odyssey</title><a href="https://pixeldrain.dev/u/odyssey01">Download [PixelServer]</a>';
+        }
+        throw new Error(`Unexpected URL ${url.href}`);
+      },
+      json: async () => ({ size: 2890952824, name: 'The Odyssey.mkv' }),
+      isSlowDownload: async () => false,
+    } as unknown as Fetcher;
+
+    const hubCloud = new HubCloud(fetcher);
+    const results = await hubCloud.extract(ctx, new URL('https://hubcloud.mov/drive/odyssey'), {});
+
+    expect(results.map(result => result.url.href)).toContain('https://pixeldrain.dev/api/file/odyssey01?download=');
+    expect(results[0]?.meta?.bytes).toBe(2890952824);
   });
 
   test('returns error if pixeldrain check fails for other reasons than not found', async () => {
