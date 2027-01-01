@@ -94,7 +94,9 @@ export class StreamResolver {
     const configHash = createHash('sha1').update(JSON.stringify(config)).digest('hex');
 
     // responses contain URLs pointing to the add-on itself (lazy extraction, HLS relay), so they depend on the host it was reached by
-    return `${type}_${id.toString()}_${configHash}_${ctx.hostUrl.host}`;
+    // Version the cache whenever stream result shapes change so deployments never reuse
+    // stale empty responses or obsolete hoster URLs.
+    return `v2_${type}_${id.toString()}_${configHash}_${ctx.hostUrl.host}`;
   }
 
   private async resolveUncached(ctx: Context, sources: Source[], type: ContentType, id: Id): Promise<ResolveResponse> {

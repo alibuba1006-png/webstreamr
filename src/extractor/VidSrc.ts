@@ -1,7 +1,7 @@
 import * as cheerio from 'cheerio';
-import { BlockedError, NotFoundError, TooManyRequestsError } from '../error';
+import { BlockedError, NotFoundError, TimeoutError, TooManyRequestsError } from '../error';
 import { Context, Format, InternalUrlResult, Meta, NonEmptyArray } from '../types';
-import { Fetcher, guessHeightFromPlaylist } from '../utils';
+import { createHlsProxyUrl, Fetcher, guessHeightFromPlaylist } from '../utils';
 import { Extractor } from './Extractor';
 
 export class VidSrc extends Extractor {
@@ -10,6 +10,12 @@ export class VidSrc extends Extractor {
   public readonly label = 'VidSrc';
 
   public override readonly ttl: number = 10800000; // 3h
+
+  // VidSrc playlist tokens are bound to the server that requests and generates them.
+  // Relay playback through the add-on instead of sending IP-bound upstream URLs to the player.
+  public override readonly viaHlsProxy = true;
+
+  public override readonly cacheVersion = 2;
 
   private readonly domains: NonEmptyArray<string>;
 
@@ -39,7 +45,7 @@ export class VidSrc extends Extractor {
       html = await this.fetcher.text(ctx, newUrl, { queueLimit: 1 });
     } catch (error) {
       /* istanbul ignore next */
-      if (domains.length && (error instanceof TooManyRequestsError || error instanceof BlockedError)) {
+      if (domains.length && (error instanceof TooManyRequestsError || error instanceof BlockedError || error instanceof TimeoutError)) {
         return this.extractUsingRandomDomain(ctx, url, meta, domains);
       }
 
@@ -187,7 +193,7 @@ export class VidSrc extends Extractor {
           const resolvedUrl = await this.stampHostToken(ctx, new URL(streamUrl), streamResponse.gen_token, playerUrl);
 
           return {
-            url: resolvedUrl,
+            url: createHlsProxyUrl(ctx.hostUrl, 'playlist', resolvedUrl, { Referer: playerUrl.href }),
             format: Format.hls,
             label: 'VidSrc',
             meta: {
